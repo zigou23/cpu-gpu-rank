@@ -265,13 +265,46 @@
     }
     .bar-pct { color: var(--mut); font-weight: 500; margin-left: 4px; font-size: 11px; }
     .win-star { color: #f59e0b; margin-right: 3px; font-size: 11px; }
-    .track { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
-    .fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
-    .fill.blue   { background: linear-gradient(90deg, #3b82f6, #6366f1); }
-    .fill.green  { background: linear-gradient(90deg, #10b981, #14b8a6); }
-    .fill.purple { background: linear-gradient(90deg, #8b5cf6, #d946ef); }
-    .fill.amber  { background: linear-gradient(90deg, #f59e0b, #f97316); }
-    .fill.rose   { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+    .track { position: relative; height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
+    .fill { position: relative; z-index: 1; height: 100%; border-radius: 99px; transition: width 0.3s ease; }
+    .fill-sub { position: absolute; inset: 0 auto 0 0; height: 100%; border-radius: 99px; opacity: 0.35; transition: width 0.3s ease; }
+    .fill.blue, .fill-sub.blue     { background: linear-gradient(90deg, #3b82f6, #6366f1); }
+    .fill.green, .fill-sub.green   { background: linear-gradient(90deg, #10b981, #14b8a6); }
+    .fill.purple, .fill-sub.purple { background: linear-gradient(90deg, #8b5cf6, #d946ef); }
+    .fill.amber, .fill-sub.amber   { background: linear-gradient(90deg, #f59e0b, #f97316); }
+    .fill.rose, .fill-sub.rose     { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+
+    /* 單行核心/執行緒視覺圖表 */
+    .ct-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 3px;
+      margin-top: 5px;
+      --ct-col: #8b5cf6;
+    }
+    .core-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 1.5px;
+      padding: 1.5px;
+      border-radius: 3px;
+      background: var(--card);
+      border: 1px solid color-mix(in srgb, var(--ct-col) 45%, var(--bd));
+    }
+    .t-pill {
+      display: block;
+      width: 5px;
+      height: 7px;
+      border-radius: 1.5px;
+      background: var(--ct-col);
+    }
+    .t-pill.t2 {
+      opacity: 0.58;
+    }
+    .ct-strip.dense { gap: 2px; }
+    .ct-strip.dense .core-box { padding: 1px; gap: 1px; border-radius: 2px; }
+    .ct-strip.dense .t-pill { width: 3px; height: 5px; border-radius: 1px; }
 
     /* 表格區 */
     .meta-bar {
@@ -305,6 +338,19 @@
     tbody tr.sel td { background: var(--pri-soft); }
     tbody tr:last-child td { border-bottom: 0; }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* 表格內迷你核心圖 */
+    .ct-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+    .ct-mini {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      max-width: 96px;
+      overflow: hidden;
+    }
+    .ct-mini .core-box { padding: 1px; gap: 1px; border-radius: 2px; }
+    .ct-mini .t-pill { width: 3px; height: 4px; border-radius: 1px; }
+    .ct-more { font-size: 10px; color: var(--mut); line-height: 1; margin-left: 1px; }
 
     /* 品牌色點與標籤 */
     .brand-dot {
@@ -506,7 +552,6 @@
       ["cores", "desc", "實體核心數（高 → 低）"],
       ["threads", "desc", "執行緒數（高 → 低）"],
       ["power_perf_tdp", "desc", "基礎能耗比（高 → 低）"],
-      ["power_perf_tdp_up", "desc", "滿載能耗比（高 → 低）"],
       ["tdp", "asc", "TDP 功耗（低 → 高）"]
     ],
     gpu: [
@@ -532,13 +577,44 @@
   };
 
   const $ = id => document.getElementById(id);
-  const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, m => `&#${m.charCodeAt(0)};`);
   const fmt = (v, u = "") => v == null ? "-" : Number(v).toLocaleString() + u;
   const vram = mb => mb == null ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
   const rank = (arr, k) => {
     [...arr].sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1)).forEach((x, i) => x._r = i + 1);
     return arr;
   };
+
+  // 生成單行核心 / 執行緒方塊圖
+  function renderCoreDiagram(cores, threads, color, isMini = false) {
+    if (!cores || cores <= 0) return "";
+    const t = Math.max(cores, threads || cores);
+    const dualCount = Math.min(cores, Math.max(0, t - cores));
+    const singleCount = Math.max(0, cores - dualCount);
+
+    const limit = isMini ? 12 : 64;
+    const showCores = Math.min(cores, limit);
+    let boxes = "";
+
+    for (let i = 0; i < showCores; i++) {
+      const hasSecond = i < dualCount;
+      boxes += `<span class="core-box"><i class="t-pill"></i>${hasSecond ? '<i class="t-pill t2"></i>' : ""}</span>`;
+    }
+
+    if (cores > limit) {
+      boxes += `<span class="ct-more">+${cores - limit}</span>`;
+    }
+
+    if (isMini) {
+      return `<div class="ct-mini" style="--ct-col:${color}">${boxes}</div>`;
+    }
+
+    const denseCls = cores > 24 ? " dense" : "";
+    const tip = dualCount > 0 && singleCount > 0
+      ? `架構推算：${dualCount} 核雙執行緒 + ${singleCount} 核單執行緒`
+      : `實體核心 ${cores} 個（外框），共 ${t} 條執行緒（內格）`;
+    return `<div class="ct-strip${denseCls}" style="--ct-col:${color}" title="${tip}">${boxes}</div>`;
+  }
 
   // 深淺色切換
   const savedTheme = localStorage.getItem("bench_theme") || "light";
@@ -609,20 +685,17 @@
 
   function renderCompare(list, sel) {
     const mapByName = new Map(list.map(x => [x.name, x]));
-    // 保留勾選順序的項目清單
     let picked = [...sel].map(n => mapByName.get(n)).filter(Boolean);
     $("compareBox").classList.toggle("show", picked.length > 0);
     if (!picked.length) return;
 
     const mainKey = S.m === "cpu" ? "multi_score" : "g3d_mark";
-    // 基準排序（決定標籤順序、配色順序與對齊順序）
     if (S.cmpOrder === "main") {
       picked.sort((a, b) => (b[mainKey] ?? -1) - (a[mainKey] ?? -1));
     } else if (S.cmpOrder === "single" && S.m === "cpu") {
       picked.sort((a, b) => (b.single_score ?? -1) - (a.single_score ?? -1));
     }
 
-    // 幫每個勾選型號分配固定顏色
     const colorMap = new Map();
     picked.forEach((x, idx) => colorMap.set(x.name, ITEM_COLORS[idx % ITEM_COLORS.length]));
     const useItemColor = S.cmpColor === "item";
@@ -639,11 +712,17 @@
       ? [
           { k: "multi_score", t: "多核總分 (CPU Mark)", cls: "blue", fmt: x => fmt(x.multi_score) },
           { k: "single_score", t: "單核分數 (Thread Mark)", cls: "green", fmt: x => fmt(x.single_score) },
-          { k: "cores", t: "核心 / 執行緒", cls: "purple", fmt: x => `${x.cores ?? "-"}C / ${x.threads ?? "-"}T` },
+          { k: "cores", t: "核心 / 執行緒", hint: "外框=核心｜內格=執行緒", cls: "purple", fmt: x => `${x.cores ?? "-"}C / ${x.threads ?? "-"}T` },
           { k: "power_perf_tdp", t: "基礎能耗比 (多核 / TDP)", cls: "amber", fmt: x => fmt(x.power_perf_tdp) },
-          { k: "power_perf_tdp_up", t: "滿載能耗比 (多核 / TDP Up)", cls: "amber", fmt: x => fmt(x.power_perf_tdp_up) },
-          { k: "tdp", t: "典型功耗 TDP", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp, " W") },
-          { k: "tdp_up", t: "TDP Up", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp_up, " W") }
+          {
+            k: "tdp",
+            k2: "tdp_up",
+            t: "功耗 TDP / TDP Up",
+            hint: "深色=TDP｜淺色=TDP Up",
+            lowBest: true,
+            cls: "rose",
+            fmt: x => x.tdp_up != null && x.tdp_up !== x.tdp ? `${x.tdp ?? "-"} / ${x.tdp_up} W` : fmt(x.tdp, " W")
+          }
         ]
       : [
           { k: "g3d_mark", t: "3D 跑分 (G3D Mark)", cls: "blue", fmt: x => fmt(x.g3d_mark) },
@@ -654,10 +733,12 @@
 
     $("cmpGrid").innerHTML = metrics.map(m => {
       const validVals = picked.map(x => x[m.k]).filter(v => v != null && v > 0);
-      const max = Math.max(...validVals, 1);
+      const scaleVals = m.k2
+        ? picked.flatMap(x => [x[m.k], x[m.k2]]).filter(v => v != null && v > 0)
+        : validVals;
+      const max = Math.max(...scaleVals, 1);
       const bestVal = validVals.length > 1 ? (m.lowBest ? Math.min(...validVals) : Math.max(...validVals)) : null;
 
-      // 依設定決定本卡片順序：each 才獨立重排，其餘全部鎖定對齊
       const ordered = S.cmpOrder === "each"
         ? [...picked].sort((a, b) => {
             const va = a[m.k], vb = b[m.k];
@@ -670,7 +751,9 @@
 
       const bars = ordered.map(x => {
         const val = x[m.k];
+        const val2 = m.k2 ? x[m.k2] : null;
         const pct = val != null ? Math.round((val / max) * 100) : 0;
+        const pct2 = val2 != null ? Math.round((Math.max(val ?? 0, val2) / max) * 100) : 0;
         const isBest = bestVal != null && val === bestVal;
         const itemColor = colorMap.get(x.name);
         const dotHtml = useItemColor
@@ -680,13 +763,32 @@
           ? `class="fill" style="width:${pct}%;background:${itemColor}"`
           : `class="fill ${m.cls}" style="width:${pct}%"`;
 
+        // 合併雙數值時（如 TDP / TDP Up），在後方繪製淺色延伸條
+        const subFillHtml = (m.k2 && val2 != null && val2 > (val ?? 0))
+          ? `<div ${useItemColor
+              ? `class="fill-sub" style="width:${pct2}%;background:${itemColor}"`
+              : `class="fill-sub ${m.cls}" style="width:${pct2}%"`}></div>`
+          : "";
+
+        const trackTip = m.k2
+          ? ` title="典型 TDP: ${fmt(val, " W")}${val2 != null ? ` ｜ TDP Up: ${fmt(val2, " W")}` : ""}"`
+          : "";
+
+        const pctHtml = !m.k2 && val != null ? `<span class="bar-pct">${pct}%</span>` : "";
+
+        const diagramColor = useItemColor ? itemColor : "#8b5cf6";
+        const coreDiagramHtml = m.k === "cores"
+          ? renderCoreDiagram(x.cores, x.threads, diagramColor, false)
+          : "";
+
         return `
           <div class="bar-item">
             <div class="bar-top">
               <span class="bar-name" title="${esc(x.name)}">${dotHtml}#${x._r} ${esc(x.name)}</span>
-              <span class="bar-val">${isBest ? `<span class="win-star" title="此項最佳">★</span>` : ""}${m.fmt(x)}${val != null ? `<span class="bar-pct">${pct}%</span>` : ""}</span>
+              <span class="bar-val">${isBest ? `<span class="win-star" title="此項最佳">★</span>` : ""}${m.fmt(x)}${pctHtml}</span>
             </div>
-            <div class="track"><div ${fillAttr}></div></div>
+            <div class="track"${trackTip}>${subFillHtml}<div ${fillAttr}></div></div>
+            ${coreDiagramHtml}
           </div>`;
       }).join("");
 
@@ -716,7 +818,7 @@
     renderCompare(list, sel);
 
     const cols = S.m === "cpu"
-      ? [["","對比",0],["_r","總排行",1],["name","型號名稱",0],["category","平台",0],["cores","核心 / 執行緒",1],["multi_score","多核分數",1],["single_score","單核分數",1],["tdp","TDP / Up (W)",1],["power_perf_tdp","能耗比(TDP)",1],["power_perf_tdp_up","能耗比(Up)",1]]
+      ? [["","對比",0],["_r","總排行",1],["name","型號名稱",0],["category","平台",0],["cores","核心 / 執行緒",1],["multi_score","多核分數",1],["single_score","單核分數",1],["tdp","TDP / Up (W)",1],["power_perf_tdp","能耗比(TDP)",1]]
       : [["","對比",0],["_r","總排行",1],["name","型號名稱",0],["category","平台",0],["g3d_mark","G3D 分數",1],["vram_mb","VRAM",1],["tdp","TDP (W)",1],["power_perf","能耗比",1]];
 
     $("thead").innerHTML = `<tr>${cols.map(([k, t, n]) => {
@@ -738,6 +840,7 @@
       const mainVal = S.m === "cpu" ? x.multi_score : x.g3d_mark;
       const barPct = mainVal ? Math.max(2, Math.round((mainVal / maxMain) * 100)) : 0;
       const mainCell = `<div class="mini-bar-wrap"><strong>${fmt(mainVal)}</strong><div class="mini-track"><div class="mini-fill" style="width:${barPct}%"></div></div></div>`;
+      const coreCell = `<div class="ct-cell"><span>${x.cores ?? "-"}C / ${x.threads ?? "-"}T</span>${renderCoreDiagram(x.cores, x.threads, "#8b5cf6", true)}</div>`;
 
       const head = `
         <td><input type="checkbox" data-n="${enc}" aria-label="對比 ${esc(x.name)}" ${ck ? "checked" : ""}></td>
@@ -746,12 +849,11 @@
         <td><span class="tag ${esc(x.category)}">${esc(x.category || "Unknown")}</span></td>`;
 
       const body = S.m === "cpu"
-        ? `<td class="num">${x.cores ?? "-"}C / ${x.threads ?? "-"}T</td>
+        ? `<td class="num">${coreCell}</td>
            <td class="num">${mainCell}</td>
            <td class="num">${fmt(x.single_score)}</td>
            <td class="num">${x.tdp_up != null ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td>
-           <td class="num">${fmt(x.power_perf_tdp)}</td>
-           <td class="num">${fmt(x.power_perf_tdp_up)}</td>`
+           <td class="num">${fmt(x.power_perf_tdp)}</td>`
         : `<td class="num">${mainCell}</td>
            <td class="num">${vram(x.vram_mb)}</td>
            <td class="num">${fmt(x.tdp)}</td>
