@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CPU / GPU 效能與能耗對比</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --sub: #f8fafc;
+      --bd: #e2e8f0;
+      --txt: #0f172a;
+      --mut: #64748b;
+      --pri: #2563eb;
+      --pri-soft: rgba(37, 99, 235, 0.08);
+      --hover: #f8fafc;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.03);
+      --track: #e2e8f0;
+    }
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --card: #111827;
+      --sub: #1e293b;
+      --bd: #1f2937;
+      --txt: #f1f5f9;
+      --mut: #94a3b8;
+      --pri: #3b82f6;
+      --pri-soft: rgba(59, 130, 246, 0.16);
+      --hover: #1e293b;
+      --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+      --track: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--txt);
+      font-size: 14px;
+      line-height: 1.5;
+      transition: background 0.2s, color 0.2s;
+    }
+
+    /* 頂部導覽列 */
+    header {
+      background: color-mix(in srgb, var(--card) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--bd);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 30;
+    }
+    .hdr-left { display: flex; align-items: center; gap: 16px; }
+    h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .tabs {
+      display: inline-flex;
+      background: var(--sub);
+      border: 1px solid var(--bd);
+      padding: 3px;
+      border-radius: 10px;
+      gap: 3px;
+    }
+    .tabs button {
+      border: 0;
+      background: transparent;
+      padding: 6px 16px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--mut);
+      cursor: pointer;
+      transition: all 0.18s;
+    }
+    .tabs button.active {
+      background: var(--pri);
+      color: #fff;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.35);
+    }
+    .hdr-right { display: flex; align-items: center; gap: 12px; }
+    #status { font-size: 12px; color: var(--mut); font-weight: 500; }
+
+    .wrap { max-width: 1400px; margin: 20px auto; padding: 0 20px 64px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--bd);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    /* 按鈕與表單控制項 */
+    .btn {
+      border: 1px solid var(--bd);
+      background: var(--card);
+      color: var(--txt);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--hover); border-color: var(--pri); }
+    .btn.pri { background: var(--pri); color: #fff; border-color: var(--pri); }
+    .btn.pri:hover { opacity: 0.92; }
+    .btn.danger { color: #ef4444; }
+    .btn.danger:hover { border-color: #ef4444; background: rgba(239, 68, 68, 0.08); }
+    .icon-btn { padding: 6px 10px; font-size: 15px; line-height: 1; }
+
+    .filters {
+      display: grid;
+      grid-template-columns: 2.2fr 1fr 1fr 1.3fr auto;
+      gap: 12px;
+      align-items: end;
+    }
+    @media (max-width: 900px) { .filters { grid-template-columns: 1fr 1fr; } }
+    label { display: block; font-size: 12px; color: var(--mut); margin-bottom: 5px; font-weight: 600; }
+    input[type="text"], select {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid var(--bd);
+      border-radius: 8px;
+      font-size: 13px;
+      background: var(--sub);
+      color: var(--txt);
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input[type="text"]:focus, select:focus {
+      border-color: var(--pri);
+      box-shadow: 0 0 0 3px var(--pri-soft);
+    }
+
+    /* 視覺化對比區 */
+    #compareBox {
+      border: 1.5px solid var(--pri);
+      display: none;
+      animation: fadeIn 0.2s ease;
+    }
+    #compareBox.show { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+    .cmp-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .cmp-head h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--pri); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--pri-soft);
+      color: var(--pri);
+    }
+    .chip button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+      padding: 0 2px;
+      opacity: 0.7;
+    }
+    .chip button:hover { opacity: 1; }
+
+    .cmp-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    @media (max-width: 1080px) { .cmp-grid { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 680px) { .cmp-grid { grid-template-columns: 1fr; } }
+
+    .metric {
+      background: var(--sub);
+      border: 1px solid var(--bd);
+      border-radius: 10px;
+      padding: 13px 14px;
+    }
+    .metric-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--mut);
+    }
+    .metric-hint { font-weight: 500; font-size: 11px; opacity: 0.8; }
+    .bar-item { margin-bottom: 9px; }
+    .bar-item:last-child { margin-bottom: 0; }
+    .bar-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 4px;
+      gap: 8px;
+    }
+    .bar-name {
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .bar-val {
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .bar-pct { color: var(--mut); font-weight: 500; margin-left: 4px; font-size: 11px; }
+    .track { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
+    .fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
+    .fill.blue   { background: linear-gradient(90deg, #3b82f6, #6366f1); }
+    .fill.green  { background: linear-gradient(90deg, #10b981, #14b8a6); }
+    .fill.purple { background: linear-gradient(90deg, #8b5cf6, #d946ef); }
+    .fill.amber  { background: linear-gradient(90deg, #f59e0b, #f97316); }
+    .fill.rose   { background: linear-gradient(90deg, #f43f5e, #fb7185); }
+
+    /* 表格區 */
+    .meta-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 0 4px 10px;
+      font-size: 12px;
+      color: var(--mut);
+    }
+    .tbl-wrap {
+      overflow-x: auto;
+      background: var(--card);
+      border: 1px solid var(--bd);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+    }
+    table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+    th, td { padding: 11px 13px; border-bottom: 1px solid var(--bd); text-align: left; }
+    th {
+      background: var(--sub);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--mut);
+      cursor: pointer;
+      user-select: none;
+    }
+    th:hover, th.on { color: var(--pri); }
+    tbody tr { cursor: pointer; transition: background 0.12s; }
+    tbody tr:hover td { background: var(--hover); }
+    tbody tr.sel td { background: var(--pri-soft); }
+    tbody tr:last-child td { border-bottom: 0; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+
+    /* 品牌色點與標籤 */
+    .brand-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 7px;
+      background: #94a3b8;
+      vertical-align: middle;
+    }
+    .brand-dot.AMD { background: #ef4444; }
+    .brand-dot.Intel { background: #0ea5e9; }
+    .brand-dot.NVIDIA { background: #22c55e; }
+    .brand-dot.Apple { background: #64748b; }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--sub);
+      color: var(--mut);
+    }
+    .tag.Desktop { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
+    .tag.Laptop, .tag.Mobile { background: rgba(16, 185, 129, 0.14); color: #059669; }
+    .tag.Server, .tag.Workstation { background: rgba(139, 92, 246, 0.14); color: #7c3aed; }
+    [data-theme="dark"] .tag.Desktop { color: #60a5fa; }
+    [data-theme="dark"] .tag.Laptop, [data-theme="dark"] .tag.Mobile { color: #34d399; }
+    [data-theme="dark"] .tag.Server, [data-theme="dark"] .tag.Workstation { color: #a78bfa; }
+
+    .rank-badge {
+      display: inline-block;
+      min-width: 34px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--mut);
+    }
+    .rank-badge.top3 {
+      background: linear-gradient(135deg, #f59e0b, #f97316);
+      color: #fff;
+      border-radius: 6px;
+      padding: 1px 6px;
+    }
+    .mini-bar-wrap { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+    .mini-track { width: 72px; height: 4px; background: var(--track); border-radius: 99px; overflow: hidden; }
+    .mini-fill { height: 100%; background: var(--pri); border-radius: 99px; }
+
+    input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--pri);
+      cursor: pointer;
+    }
+    .empty-msg { text-align: center; padding: 36px; color: var(--mut); }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="hdr-left">
+    <h1>CPU / GPU 效能對比</h1>
+    <div class="tabs">
+      <button class="active" data-m="cpu">CPU 排行</button>
+      <button data-m="gpu">GPU 排行</button>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <span id="status">讀取資料中...</span>
+    <button class="btn icon-btn" id="themeBtn" title="切換深色 / 淺色模式">🌙</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <!-- 視覺化對比面板 -->
+  <section id="compareBox" class="card">
+    <div class="cmp-head">
+      <h2 id="cmpTitle">已勾選對比</h2>
+      <button class="btn danger" id="clearBtn">清空勾選</button>
+    </div>
+    <div id="cmpChips" class="chips"></div>
+    <div id="cmpGrid" class="cmp-grid"></div>
+  </section>
+
+  <!-- 檢索與篩選列 -->
+  <section class="card filters">
+    <div>
+      <label for="q">搜尋型號（支援空白分隔多關鍵字）</label>
+      <input type="text" id="q" placeholder="例：9950x、ultra 7、hx、rtx 4090..." />
+    </div>
+    <div>
+      <label for="cat">平台分類</label>
+      <select id="cat"></select>
+    </div>
+    <div>
+      <label for="brand">品牌</label>
+      <select id="brand"></select>
+    </div>
+    <div>
+      <label for="sort">排序依據</label>
+      <select id="sort"></select>
+    </div>
+    <div>
+      <button class="btn" id="onlySelBtn">只看已勾選</button>
+    </div>
+  </section>
+
+  <div class="meta-bar">
+    <span id="countInfo"></span>
+    <span>提示：點擊任意列即可快速勾選加入上方對比</span>
+  </div>
+
+  <!-- 排行榜表格 -->
+  <div class="tbl-wrap">
+    <table>
+      <thead id="thead"></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="moreWrap" style="text-align:center;padding:14px;display:none">
+      <button class="btn pri" id="moreBtn">載入更多項目</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const S = {
+    m: "cpu", cpu: [], gpu: [], maxCpu: 1, maxGpu: 1,
+    selCpu: new Set(), selGpu: new Set(),
+    key: "multi_score", dir: "desc", onlySel: false, limit: 100
+  };
+
+  const SORTS = {
+    cpu: [
+      ["multi_score", "desc", "多核總分（高 → 低）"],
+      ["single_score", "desc", "單核分數（高 → 低）"],
+      ["cores", "desc", "實體核心數（高 → 低）"],
+      ["threads", "desc", "執行緒數（高 → 低）"],
+      ["power_perf_tdp", "desc", "基礎能耗比（高 → 低）"],
+      ["power_perf_tdp_up", "desc", "滿載能耗比（高 → 低）"],
+      ["tdp", "asc", "TDP 功耗（低 → 高）"]
+    ],
+    gpu: [
+      ["g3d_mark", "desc", "G3D 總分（高 → 低）"],
+      ["power_perf", "desc", "能耗比（高 → 低）"],
+      ["vram_mb", "desc", "VRAM 顯存（高 → 低）"],
+      ["tdp", "asc", "TDP 功耗（低 → 高）"]
+    ]
+  };
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
+  const fmt = (v, u = "") => v == null ? "-" : Number(v).toLocaleString() + u;
+  const vram = mb => !mb ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
+  const rank = (arr, k) => {
+    [...arr].sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1)).forEach((x, i) => x._r = i + 1);
+    return arr;
+  };
+
+  // 深淺色切換
+  const savedTheme = localStorage.getItem("bench_theme") || "light";
+  document.documentElement.dataset.theme = savedTheme;
+  $("themeBtn").textContent = savedTheme === "dark" ? "☀️" : "🌙";
+  $("themeBtn").onclick = () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem("bench_theme", next);
+    $("themeBtn").textContent = next === "dark" ? "☀️" : "🌙";
+  };
+
+  function initFilters() {
+    const list = S[S.m];
+    const fill = (el, vals, all) => el.innerHTML = `<option value="">${all}</option>` + vals.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    fill($("cat"), [...new Set(list.map(x => x.category).filter(Boolean))].sort(), "全部平台");
+    fill($("brand"), [...new Set(list.map(x => x.brand).filter(Boolean))].sort(), "全部品牌");
+    $("sort").innerHTML = SORTS[S.m].map(([k, d, t]) => `<option value="${k}:${d}">${t}</option>`).join("");
+    [S.key, S.dir] = SORTS[S.m][0];
+    S.limit = 100;
+  }
+
+  function renderCompare(list, sel) {
+    const picked = list.filter(x => sel.has(x.name));
+    $("compareBox").classList.toggle("show", picked.length > 0);
+    if (!picked.length) return;
+
+    $("cmpTitle").textContent = `已勾選對比（${picked.length} 項）`;
+    $("cmpChips").innerHTML = picked.map(x =>
+      `<span class="chip">#${x._r} ${esc(x.name)}<button data-rm="${encodeURIComponent(x.name)}" title="移除">×</button></span>`
+    ).join("");
+
+    const metrics = S.m === "cpu"
+      ? [
+          { k: "multi_score", t: "多核總分 (CPU Mark)", cls: "blue", fmt: x => fmt(x.multi_score) },
+          { k: "single_score", t: "單核分數 (Thread Mark)", cls: "green", fmt: x => fmt(x.single_score) },
+          { k: "cores", t: "核心數 (Cores / Threads)", cls: "purple", fmt: x => x.cores == null ? "-" : (x.threads ? `${x.cores}C / ${x.threads}T` : `${x.cores}C`) },
+          { k: "power_perf_tdp", t: "基礎能耗比 (多核 / TDP)", cls: "amber", fmt: x => fmt(x.power_perf_tdp) },
+          { k: "power_perf_tdp_up", t: "滿載能耗比 (多核 / TDP Up)", cls: "amber", fmt: x => fmt(x.power_perf_tdp_up) },
+          { k: "tdp", t: "典型功耗 TDP", hint: "越低越省電", cls: "rose", fmt: x => fmt(x.tdp, " W") }
+        ]
+      : [
+          { k: "g3d_mark", t: "3D 跑分 (G3D Mark)", cls: "blue", fmt: x => fmt(x.g3d_mark) },
+          { k: "power_perf", t: "能耗比 (G3D / TDP)", cls: "green", fmt: x => fmt(x.power_perf) },
+          { k: "vram_mb", t: "顯存容量 (VRAM)", cls: "purple", fmt: x => vram(x.vram_mb) },
+          { k: "tdp", t: "最大功耗 TDP", hint: "越低越省電", cls: "rose", fmt: x => fmt(x.tdp, " W") }
+        ];
+
+    $("cmpGrid").innerHTML = metrics.map(m => {
+      const max = Math.max(...picked.map(x => Number(x[m.k]) || 0), 1);
+      const bars = [...picked]
+        .sort((a, b) => (b[m.k] ?? -1) - (a[m.k] ?? -1))
+        .map(x => {
+          const val = x[m.k];
+          const pct = val != null ? Math.round((val / max) * 100) : 0;
+          return `
+            <div class="bar-item">
+              <div class="bar-top">
+                <span class="bar-name" title="${esc(x.name)}"><span class="brand-dot ${esc(x.brand)}"></span>#${x._r} ${esc(x.name)}</span>
+                <span class="bar-val">${m.fmt(x)}${val != null ? `<span class="bar-pct">${pct}%</span>` : ""}</span>
+              </div>
+              <div class="track"><div class="fill ${m.cls}" style="width:${pct}%"></div></div>
+            </div>`;
+        }).join("");
+      return `<div class="metric"><div class="metric-title"><span>${m.t}</span>${m.hint ? `<span class="metric-hint">${m.hint}</span>` : ""}</div>${bars}</div>`;
+    }).join("");
+  }
+
+  function render() {
+    const list = S[S.m], sel = S.m === "cpu" ? S.selCpu : S.selGpu;
+    const maxMain = S.m === "cpu" ? S.maxCpu : S.maxGpu;
+    const terms = $("q").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const cat = $("cat").value, brand = $("brand").value;
+
+    const rows = list.filter(x =>
+      (!S.onlySel || sel.has(x.name)) &&
+      (!cat || x.category === cat) &&
+      (!brand || x.brand === brand) &&
+      (!terms.length || terms.every(t => `${x.name} ${x.brand} ${x.category}`.toLowerCase().includes(t)))
+    ).sort((a, b) => {
+      const va = a[S.key], vb = b[S.key], d = S.dir === "asc" ? 1 : -1;
+      if (va == null && vb == null) return 0;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      return typeof va === "string" ? va.localeCompare(vb) * d : (va - vb) * d;
+    });
+
+    renderCompare(list, sel);
+
+    const cols = S.m === "cpu"
+      ? [["","對比",0],["_r","總排行",1],["name","型號名稱",0],["category","平台",0],["cores","核心 / 執行緒",1],["multi_score","多核分數",1],["single_score","單核分數",1],["tdp","TDP / Up (W)",1],["power_perf_tdp","能耗比(TDP)",1],["power_perf_tdp_up","能耗比(Up)",1]]
+      : [["","對比",0],["_r","總排行",1],["name","型號名稱",0],["category","平台",0],["g3d_mark","G3D 分數",1],["vram_mb","VRAM",1],["tdp","TDP (W)",1],["power_perf","能耗比",1]];
+
+    $("thead").innerHTML = `<tr>${cols.map(([k, t, n]) => {
+      const on = k && S.key === k;
+      return `<th class="${n ? "num" : ""} ${on ? "on" : ""}" data-k="${k}">${t}${on ? (S.dir === "asc" ? " ▲" : " ▼") : ""}</th>`;
+    }).join("")}</tr>`;
+
+    const slice = rows.slice(0, S.limit);
+    $("countInfo").textContent = `符合條件 ${rows.length.toLocaleString()} 筆，目前顯示 ${slice.length.toLocaleString()} 筆`;
+    $("moreWrap").style.display = rows.length > S.limit ? "block" : "none";
+
+    if (!slice.length) {
+      $("tbody").innerHTML = `<tr><td colspan="${cols.length}" class="empty-msg">沒有符合篩選條件的資料</td></tr>`;
+      return;
+    }
+
+    $("tbody").innerHTML = slice.map(x => {
+      const ck = sel.has(x.name), enc = encodeURIComponent(x.name);
+      const mainVal = S.m === "cpu" ? x.multi_score : x.g3d_mark;
+      const barPct = mainVal ? Math.max(2, Math.round((mainVal / maxMain) * 100)) : 0;
+      const mainCell = `<div class="mini-bar-wrap"><strong>${fmt(mainVal)}</strong><div class="mini-track"><div class="mini-fill" style="width:${barPct}%"></div></div></div>`;
+
+      const head = `
+        <td><input type="checkbox" data-n="${enc}" ${ck ? "checked" : ""}></td>
+        <td class="num"><span class="rank-badge ${x._r <= 3 ? "top3" : ""}">#${x._r}</span></td>
+        <td><span class="brand-dot ${esc(x.brand)}"></span><strong>${esc(x.name)}</strong></td>
+        <td><span class="tag ${esc(x.category)}">${esc(x.category || "Unknown")}</span></td>`;
+
+      const body = S.m === "cpu"
+        ? `<td class="num">${x.cores ?? "-"}C / ${x.threads ?? "-"}T</td>
+           <td class="num">${mainCell}</td>
+           <td class="num">${fmt(x.single_score)}</td>
+           <td class="num">${x.tdp_up ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td>
+           <td class="num">${fmt(x.power_perf_tdp)}</td>
+           <td class="num">${fmt(x.power_perf_tdp_up)}</td>`
+        : `<td class="num">${mainCell}</td>
+           <td class="num">${vram(x.vram_mb)}</td>
+           <td class="num">${fmt(x.tdp)}</td>
+           <td class="num">${fmt(x.power_perf)}</td>`;
+
+      return `<tr class="${ck ? "sel" : ""}" data-n="${enc}">${head}${body}</tr>`;
+    }).join("");
+  }
+
+  function toggleItem(name) {
+    const sel = S.m === "cpu" ? S.selCpu : S.selGpu;
+    sel.has(name) ? sel.delete(name) : sel.add(name);
+    render();
+  }
+
+  // 事件監聽
+  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("active"));
+    b.classList.add("active");
+    S.m = b.dataset.m; S.onlySel = false; $("onlySelBtn").classList.remove("pri");
+    initFilters(); render();
+  });
+  ["q", "cat", "brand"].forEach(id => $(id).oninput = () => { S.limit = 100; render(); });
+  $("sort").onchange = e => { [S.key, S.dir] = e.target.value.split(":"); render(); };
+  $("thead").onclick = e => {
+    const k = e.target.closest("th")?.dataset.k;
+    if (!k) return;
+    S.dir = S.key === k ? (S.dir === "desc" ? "asc" : "desc") : (k === "tdp" || k === "_r" ? "asc" : "desc");
+    S.key = k; render();
+  };
+  $("tbody").onclick = e => {
+    if (e.target.type === "checkbox") return;
+    const tr = e.target.closest("tr[data-n]");
+    if (tr) toggleItem(decodeURIComponent(tr.dataset.n));
+  };
+  $("tbody").onchange = e => {
+    if (e.target.type === "checkbox") toggleItem(decodeURIComponent(e.target.dataset.n));
+  };
+  $("cmpChips").onclick = e => {
+    const rm = e.target.closest("button[data-rm]")?.dataset.rm;
+    if (rm) toggleItem(decodeURIComponent(rm));
+  };
+  $("clearBtn").onclick = () => {
+    (S.m === "cpu" ? S.selCpu : S.selGpu).clear();
+    S.onlySel = false; $("onlySelBtn").classList.remove("pri");
+    render();
+  };
+  $("onlySelBtn").onclick = e => { S.onlySel = !S.onlySel; e.target.classList.toggle("pri", S.onlySel); render(); };
+  $("moreBtn").onclick = () => { S.limit += 200; render(); };
+
+  // 直接讀取同目錄 JSON
+  Promise.all([fetch("./cpus.json").then(r => r.json()), fetch("./gpus.json").then(r => r.json())])
+    .then(([c, g]) => {
+      S.cpu = rank(c, "multi_score");
+      S.gpu = rank(g, "g3d_mark");
+      S.maxCpu = Math.max(...c.map(x => x.multi_score || 0), 1);
+      S.maxGpu = Math.max(...g.map(x => x.g3d_mark || 0), 1);
+      $("status").textContent = `CPU ${c.length.toLocaleString()} 筆 ｜ GPU ${g.length.toLocaleString()} 筆`;
+      initFilters(); render();
+    })
+    .catch(() => $("status").textContent = "讀取失敗：請透過本機伺服器開啟（如 python -m http.server）");
+</script>
+</body>
+</html>
