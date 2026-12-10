@@ -23,6 +23,11 @@ CPU_DETAIL = "https://www.cpubenchmark.net/cpu.php?cpu={}&id={}"
 GPU_MEGA = "https://www.videocardbenchmark.net/GPU_mega_page.html"
 GPU_DATA = "https://www.videocardbenchmark.net/data/"
 
+CPU_COLUMNS = ("name", "b", "c", "cores", "threads", "multi", "single", "tdp", "tdp_up")
+GPU_COLUMNS = ("name", "b", "c", "g3d", "vram", "tdp")
+COLUMN_ALIASES = {"multi": "multi_score", "single": "single_score", "g3d": "g3d_mark", "vram": "vram_mb"}
+MISSING_NUMBER = -1
+
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/122.0 Safari/537.36")
 AJAX_HDR = {
@@ -59,16 +64,6 @@ def to_num(v):
 def to_float(v):
     n = to_num(v)
     return float(n) if n is not None else None
-
-
-def safe_div(a, b, nd=1):
-    """a/b 保留 nd 位小数；b 为 None 或 0 时返回 None。"""
-    if a is None or b in (None, 0):
-        return None
-    try:
-        return round(a / b, nd)
-    except (TypeError, ZeroDivisionError):
-        return None
 
 
 def fetch_mega(session, mega_url, data_url, score_key):
@@ -254,46 +249,103 @@ def enrich_details(session, rows, cache, workers=32, delay=0.0, cache_path=None)
     return cache
 
 
-def _dump(path, obj, *, indent=None):
+def write_rankings(file, table):
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+    file.write("{\n")
+    for key in ("b", "c", "cols"):
+        file.write(f'  "{key}":{encode(table[key])},\n')
+    file.write('  "d":[\n')
+    rows = table["d"]
+    for index, row in enumerate(rows):
+        comma = "," if index < len(rows) - 1 else ""
+        file.write(f"    {encode(row)}{comma}\n")
+    file.write("  ]\n}\n")
+
+
+def _dump(path, obj, *, ranking=False):
     tmp = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
                                          prefix=f".{path.name}.", delete=False) as f:
             tmp = Path(f.name)
-            json.dump(obj, f, ensure_ascii=False, indent=indent, allow_nan=False)
+            if ranking:
+                write_rankings(f, obj)
+            else:
+                json.dump(obj, f, ensure_ascii=False, allow_nan=False)
         tmp.replace(path)
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
 
 
-def read_json(path, expected_type):
+def read_json(path, expected_type, *other_types):
     try:
         with path.open(encoding="utf-8-sig") as f:
             data = json.load(f)
     except FileNotFoundError:
         return expected_type()
-    if not isinstance(data, expected_type):
+    if not isinstance(data, (expected_type, *other_types)):
         raise ValueError(f"{path} 的 JSON 格式不正確")
     return data
 
 
-def model_key(row):
-    name = row.get("name") if isinstance(row, dict) else None
+def model_key(name):
     if not isinstance(name, str) or not name.strip():
         raise ValueError("資料包含缺少有效 name 的記錄")
     return " ".join(name.split()).casefold()
 
 
-def select_new(existing, incoming):
-    seen = {model_key(row) for row in existing}
+def select_new(existing_names, incoming):
+    seen = {model_key(name) for name in existing_names}
     new_rows = []
     for row in incoming:
-        key = model_key(row)
+        key = model_key(row["name"])
         if key not in seen:
             seen.add(key)
             new_rows.append(row)
     return new_rows
+
+
+def pack_number(value):
+    if value is None:
+        return MISSING_NUMBER
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def append_rankings(table, rows):
+    numeric_fields = [COLUMN_ALIASES.get(column, column) for column in table["cols"][3:]]
+    brands = {name: index for index, name in enumerate(table["b"])}
+    categories = {name: index for index, name in enumerate(table["c"])}
+    for row in rows:
+        brand, category = row["brand"], row["category"]
+        if brand not in brands:
+            brands[brand] = len(table["b"])
+            table["b"].append(brand)
+        if category not in categories:
+            categories[category] = len(table["c"])
+            table["c"].append(category)
+        numbers = [pack_number(row.get(field)) for field in numeric_fields]
+        table["d"].append([row["name"], brands[brand], categories[category], *numbers])
+
+
+def read_rankings(path, columns):
+    table = read_json(path, list, dict)
+    if isinstance(table, list):
+        packed = {"b": [], "c": [], "cols": list(columns), "d": []}
+        append_rankings(packed, table)
+        return packed
+    if table.get("cols") != list(columns) or any(not isinstance(table.get(key), list) for key in ("b", "c", "d")):
+        raise ValueError(f"{path} 的排行欄位不正確")
+    for row in table["d"]:
+        if (not isinstance(row, list) or len(row) != len(columns)
+                or type(row[1]) is not int or not 0 <= row[1] < len(table["b"])
+                or type(row[2]) is not int or not 0 <= row[2] < len(table["c"])):
+            raise ValueError(f"{path} 包含無效的排行資料列")
+    return table
 
 
 # --------------------------------------------------------------------------- #
@@ -329,8 +381,6 @@ def build_cpu_rows(cpu_raw, detail_cache):
             "single_score": int(single) if single is not None else None,
             "tdp": tdp,
             "tdp_up": tdp_up,
-            "power_perf_tdp": safe_div(multi, tdp),
-            "power_perf_tdp_up": safe_div(multi, tdp_up),
         })
     rows.sort(key=lambda x: (x["multi_score"] is None, -(x["multi_score"] or 0)))
     return rows
@@ -349,7 +399,6 @@ def build_gpu_rows(gpu_raw):
             "g3d_mark": int(g3d) if g3d is not None else None,
             "vram_mb": parse_vram_mb(r.get("memSize")),
             "tdp": tdp,
-            "power_perf": safe_div(g3d, tdp),
         })
     rows.sort(key=lambda x: (x["g3d_mark"] is None, -(x["g3d_mark"] or 0)))
     return rows
@@ -375,8 +424,8 @@ def main():
     gpath = args.outdir / "gpus.json"
     cache_path = args.outdir / "cpu_detail_cache.json"
 
-    existing_cpus = read_json(cpath, list)
-    existing_gpus = read_json(gpath, list)
+    existing_cpus = read_rankings(cpath, CPU_COLUMNS)
+    existing_gpus = read_rankings(gpath, GPU_COLUMNS)
     cache = read_json(cache_path, dict)
     with make_session() as session:
         print("讀取 CPU 總表", flush=True)
@@ -385,8 +434,8 @@ def main():
         gpu_raw = fetch_mega(session, None if gpu_url else GPU_MEGA, gpu_url or GPU_DATA, "g3d")
 
         single = [row for row in cpu_raw if int(row.get("cpuCount") or 1) == 1]
-        new_cpus = select_new(existing_cpus, single)
-        new_gpus = select_new(existing_gpus, gpu_raw)
+        new_cpus = select_new((row[0] for row in existing_cpus["d"]), single)
+        new_gpus = select_new((row[0] for row in existing_gpus["d"]), gpu_raw)
         gpu_rows = build_gpu_rows(new_gpus)
 
         if not args.no_detail and not cpu_url:
@@ -400,10 +449,11 @@ def main():
         cpu_rows = build_cpu_rows(new_cpus, cache)
 
     args.outdir.mkdir(parents=True, exist_ok=True)
-    for path, existing, new in ((cpath, existing_cpus, cpu_rows), (gpath, existing_gpus, gpu_rows)):
+    for path, table, new in ((cpath, existing_cpus, cpu_rows), (gpath, existing_gpus, gpu_rows)):
         if new:
-            _dump(path, existing + new, indent=2)
-        print(f"{path.name} 新增 {len(new)} 筆，共 {len(existing) + len(new)} 筆")
+            append_rankings(table, new)
+            _dump(path, table, ranking=True)
+        print(f"{path.name} 新增 {len(new)} 筆，共 {len(table['d'])} 筆")
 
 
 if __name__ == "__main__":

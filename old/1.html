@@ -90,6 +90,7 @@
   </div>
 </div>
 
+<script src="./rank-data.js"></script>
 <script>
   const S = { m: "cpu", cpu: [], gpu: [], selCpu: new Set(), selGpu: new Set(), key: "multi_score", dir: "desc", onlySel: false, limit: 100 };
   const SORTS = {
@@ -111,7 +112,7 @@
 
   const $ = id => document.getElementById(id);
   const fmt = (v, u = "") => v == null ? "-" : Number(v).toLocaleString() + u;
-  const vram = mb => !mb ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
+  const vram = mb => mb == null ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
   const rank = (arr, k) => {
     [...arr].sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1)).forEach((x, i) => x._r = i + 1);
     return arr;
@@ -181,7 +182,7 @@
       const ck = sel.has(x.name);
       const head = `<td><input type="checkbox" data-n="${encodeURIComponent(x.name)}" ${ck ? "checked" : ""}></td><td class="num">#${x._r}</td><td><strong>${x.name}</strong></td><td><span class="tag ${x.category || ""}">${x.category || "Unknown"}</span></td>`;
       const body = S.m === "cpu"
-        ? `<td class="num">${x.cores ?? "-"}C / ${x.threads ?? "-"}T</td><td class="num"><strong>${fmt(x.multi_score)}</strong></td><td class="num">${fmt(x.single_score)}</td><td class="num">${x.tdp_up ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td><td class="num">${fmt(x.power_perf_tdp)}</td><td class="num">${fmt(x.power_perf_tdp_up)}</td>`
+        ? `<td class="num">${x.cores ?? "-"}C / ${x.threads ?? "-"}T</td><td class="num"><strong>${fmt(x.multi_score)}</strong></td><td class="num">${fmt(x.single_score)}</td><td class="num">${x.tdp_up != null ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td><td class="num">${fmt(x.power_perf_tdp)}</td><td class="num">${fmt(x.power_perf_tdp_up)}</td>`
         : `<td class="num"><strong>${fmt(x.g3d_mark)}</strong></td><td class="num">${vram(x.vram_mb)}</td><td class="num">${fmt(x.tdp)}</td><td class="num">${fmt(x.power_perf)}</td>`;
       return `<tr class="${ck ? "sel" : ""}">${head}${body}</tr>`;
     }).join("");
@@ -211,7 +212,7 @@
   $("onlySelBtn").onclick = e => { S.onlySel = !S.onlySel; e.target.classList.toggle("pri", S.onlySel); render(); };
   $("moreBtn").onclick = () => { S.limit += 200; render(); };
 
-  Promise.all([fetch("./cpus.json").then(r => r.json()), fetch("./gpus.json").then(r => r.json())])
+  Promise.all([loadRankings("./cpus.json"), loadRankings("./gpus.json")])
     .then(([c, g]) => {
       S.cpu = rank(c, "multi_score");
       S.gpu = rank(g, "g3d_mark");

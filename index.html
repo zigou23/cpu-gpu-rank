@@ -104,12 +104,12 @@
       box-shadow: var(--shadow);
     }
 
-    /* 按鈕與表單控制項 */
+    /* 按鈕與表單 */
     .btn {
       border: 1px solid var(--bd);
       background: var(--card);
       color: var(--txt);
-      padding: 8px 14px;
+      padding: 7px 13px;
       border-radius: 8px;
       font-size: 13px;
       font-weight: 600;
@@ -165,6 +165,28 @@
       margin-bottom: 12px;
     }
     .cmp-head h2 { margin: 0; font-size: 15px; font-weight: 700; color: var(--pri); }
+    .cmp-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .cmp-opt {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--mut);
+      font-weight: 600;
+    }
+    .cmp-opt select {
+      width: auto;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      border-radius: 7px;
+    }
+
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
     .chip {
       display: inline-flex;
@@ -175,19 +197,25 @@
       font-size: 12px;
       font-weight: 600;
       background: var(--pri-soft);
-      color: var(--pri);
+      color: var(--txt);
+      border: 1px solid transparent;
+    }
+    .chip-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      flex-shrink: 0;
     }
     .chip button {
       border: 0;
       background: transparent;
-      color: inherit;
+      color: var(--mut);
       cursor: pointer;
       font-size: 14px;
       line-height: 1;
       padding: 0 2px;
-      opacity: 0.7;
     }
-    .chip button:hover { opacity: 1; }
+    .chip button:hover { color: var(--txt); }
 
     .cmp-grid {
       display: grid;
@@ -234,6 +262,7 @@
       white-space: nowrap;
     }
     .bar-pct { color: var(--mut); font-weight: 500; margin-left: 4px; font-size: 11px; }
+    .win-star { color: #f59e0b; margin-right: 3px; font-size: 11px; }
     .track { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; }
     .fill { height: 100%; border-radius: 99px; transition: width 0.3s ease; }
     .fill.blue   { background: linear-gradient(90deg, #3b82f6, #6366f1); }
@@ -354,7 +383,20 @@
   <section id="compareBox" class="card">
     <div class="cmp-head">
       <h2 id="cmpTitle">已勾選對比</h2>
-      <button class="btn danger" id="clearBtn">清空勾選</button>
+      <div class="cmp-controls">
+        <div class="cmp-opt">
+          <span>排序對齊：</span>
+          <select id="cmpOrder"></select>
+        </div>
+        <div class="cmp-opt">
+          <span>長條配色：</span>
+          <select id="cmpColor">
+            <option value="item">同型號同色</option>
+            <option value="metric">依指標分色</option>
+          </select>
+        </div>
+        <button class="btn danger" id="clearBtn">清空勾選</button>
+      </div>
     </div>
     <div id="cmpChips" class="chips"></div>
     <div id="cmpGrid" class="cmp-grid"></div>
@@ -400,11 +442,19 @@
   </div>
 </div>
 
+<script src="./rank-data.js"></script>
 <script>
+  const ITEM_COLORS = [
+    "#3b82f6", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6",
+    "#06b6d4", "#ec4899", "#f97316", "#84cc16", "#6366f1"
+  ];
+
   const S = {
     m: "cpu", cpu: [], gpu: [], maxCpu: 1, maxGpu: 1,
     selCpu: new Set(), selGpu: new Set(),
-    key: "multi_score", dir: "desc", onlySel: false, limit: 100
+    key: "multi_score", dir: "desc", onlySel: false, limit: 100,
+    cmpOrder: "main", // main | single | pick | each
+    cmpColor: "item"  // item | metric
   };
 
   const SORTS = {
@@ -425,10 +475,24 @@
     ]
   };
 
+  const CMP_ORDERS = {
+    cpu: [
+      ["main", "統一對齊多核總分"],
+      ["single", "統一對齊單核分數"],
+      ["pick", "統一依勾選順序"],
+      ["each", "各指標獨立排行"]
+    ],
+    gpu: [
+      ["main", "統一對齊 G3D 總分"],
+      ["pick", "統一依勾選順序"],
+      ["each", "各指標獨立排行"]
+    ]
+  };
+
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, m => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[m]));
   const fmt = (v, u = "") => v == null ? "-" : Number(v).toLocaleString() + u;
-  const vram = mb => !mb ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
+  const vram = mb => mb == null ? "-" : (mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB");
   const rank = (arr, k) => {
     [...arr].sort((a, b) => (b[k] ?? -1) - (a[k] ?? -1)).forEach((x, i) => x._r = i + 1);
     return arr;
@@ -452,18 +516,41 @@
     fill($("brand"), [...new Set(list.map(x => x.brand).filter(Boolean))].sort(), "全部品牌");
     $("sort").innerHTML = SORTS[S.m].map(([k, d, t]) => `<option value="${k}:${d}">${t}</option>`).join("");
     [S.key, S.dir] = SORTS[S.m][0];
+
+    const orders = CMP_ORDERS[S.m];
+    $("cmpOrder").innerHTML = orders.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+    if (!orders.some(([v]) => v === S.cmpOrder)) S.cmpOrder = "main";
+    $("cmpOrder").value = S.cmpOrder;
     S.limit = 100;
   }
 
   function renderCompare(list, sel) {
-    const picked = list.filter(x => sel.has(x.name));
+    const mapByName = new Map(list.map(x => [x.name, x]));
+    // 保留勾選順序的項目清單
+    let picked = [...sel].map(n => mapByName.get(n)).filter(Boolean);
     $("compareBox").classList.toggle("show", picked.length > 0);
     if (!picked.length) return;
 
+    const mainKey = S.m === "cpu" ? "multi_score" : "g3d_mark";
+    // 基準排序（決定標籤順序、配色順序與對齊順序）
+    if (S.cmpOrder === "main") {
+      picked.sort((a, b) => (b[mainKey] ?? -1) - (a[mainKey] ?? -1));
+    } else if (S.cmpOrder === "single" && S.m === "cpu") {
+      picked.sort((a, b) => (b.single_score ?? -1) - (a.single_score ?? -1));
+    }
+
+    // 幫每個勾選型號分配固定顏色
+    const colorMap = new Map();
+    picked.forEach((x, idx) => colorMap.set(x.name, ITEM_COLORS[idx % ITEM_COLORS.length]));
+    const useItemColor = S.cmpColor === "item";
+
     $("cmpTitle").textContent = `已勾選對比（${picked.length} 項）`;
-    $("cmpChips").innerHTML = picked.map(x =>
-      `<span class="chip">#${x._r} ${esc(x.name)}<button data-rm="${encodeURIComponent(x.name)}" title="移除">×</button></span>`
-    ).join("");
+    $("cmpChips").innerHTML = picked.map(x => {
+      const c = colorMap.get(x.name);
+      const style = useItemColor ? `style="border-color:${c}66;background:${c}18"` : "";
+      const dot = useItemColor ? `<span class="chip-dot" style="background:${c}"></span>` : `<span class="brand-dot ${esc(x.brand)}" style="margin-right:0"></span>`;
+      return `<span class="chip" ${style}>${dot}#${x._r} ${esc(x.name)}<button data-rm="${encodeURIComponent(x.name)}" title="移除">×</button></span>`;
+    }).join("");
 
     const metrics = S.m === "cpu"
       ? [
@@ -472,31 +559,53 @@
           { k: "cores", t: "核心數 (Cores / Threads)", cls: "purple", fmt: x => x.cores == null ? "-" : (x.threads ? `${x.cores}C / ${x.threads}T` : `${x.cores}C`) },
           { k: "power_perf_tdp", t: "基礎能耗比 (多核 / TDP)", cls: "amber", fmt: x => fmt(x.power_perf_tdp) },
           { k: "power_perf_tdp_up", t: "滿載能耗比 (多核 / TDP Up)", cls: "amber", fmt: x => fmt(x.power_perf_tdp_up) },
-          { k: "tdp", t: "典型功耗 TDP", hint: "越低越省電", cls: "rose", fmt: x => fmt(x.tdp, " W") }
+          { k: "tdp", t: "典型功耗 TDP", hint: "越低越省電", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp, " W") }
         ]
       : [
           { k: "g3d_mark", t: "3D 跑分 (G3D Mark)", cls: "blue", fmt: x => fmt(x.g3d_mark) },
           { k: "power_perf", t: "能耗比 (G3D / TDP)", cls: "green", fmt: x => fmt(x.power_perf) },
           { k: "vram_mb", t: "顯存容量 (VRAM)", cls: "purple", fmt: x => vram(x.vram_mb) },
-          { k: "tdp", t: "最大功耗 TDP", hint: "越低越省電", cls: "rose", fmt: x => fmt(x.tdp, " W") }
+          { k: "tdp", t: "最大功耗 TDP", hint: "越低越省電", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp, " W") }
         ];
 
     $("cmpGrid").innerHTML = metrics.map(m => {
-      const max = Math.max(...picked.map(x => Number(x[m.k]) || 0), 1);
-      const bars = [...picked]
-        .sort((a, b) => (b[m.k] ?? -1) - (a[m.k] ?? -1))
-        .map(x => {
-          const val = x[m.k];
-          const pct = val != null ? Math.round((val / max) * 100) : 0;
-          return `
-            <div class="bar-item">
-              <div class="bar-top">
-                <span class="bar-name" title="${esc(x.name)}"><span class="brand-dot ${esc(x.brand)}"></span>#${x._r} ${esc(x.name)}</span>
-                <span class="bar-val">${m.fmt(x)}${val != null ? `<span class="bar-pct">${pct}%</span>` : ""}</span>
-              </div>
-              <div class="track"><div class="fill ${m.cls}" style="width:${pct}%"></div></div>
-            </div>`;
-        }).join("");
+      const validVals = picked.map(x => x[m.k]).filter(v => v != null && v > 0);
+      const max = Math.max(...validVals, 1);
+      const bestVal = validVals.length > 1 ? (m.lowBest ? Math.min(...validVals) : Math.max(...validVals)) : null;
+
+      // 依設定決定本卡片順序：each 才獨立重排，其餘全部鎖定對齊
+      const ordered = S.cmpOrder === "each"
+        ? [...picked].sort((a, b) => {
+            const va = a[m.k], vb = b[m.k];
+            if (va == null && vb == null) return 0;
+            if (va == null) return 1;
+            if (vb == null) return -1;
+            return m.lowBest ? va - vb : vb - va;
+          })
+        : picked;
+
+      const bars = ordered.map(x => {
+        const val = x[m.k];
+        const pct = val != null ? Math.round((val / max) * 100) : 0;
+        const isBest = bestVal != null && val === bestVal;
+        const itemColor = colorMap.get(x.name);
+        const dotHtml = useItemColor
+          ? `<span class="brand-dot" style="background:${itemColor}"></span>`
+          : `<span class="brand-dot ${esc(x.brand)}"></span>`;
+        const fillAttr = useItemColor
+          ? `class="fill" style="width:${pct}%;background:${itemColor}"`
+          : `class="fill ${m.cls}" style="width:${pct}%"`;
+
+        return `
+          <div class="bar-item">
+            <div class="bar-top">
+              <span class="bar-name" title="${esc(x.name)}">${dotHtml}#${x._r} ${esc(x.name)}</span>
+              <span class="bar-val">${isBest ? `<span class="win-star" title="此項最佳">★</span>` : ""}${m.fmt(x)}${val != null ? `<span class="bar-pct">${pct}%</span>` : ""}</span>
+            </div>
+            <div class="track"><div ${fillAttr}></div></div>
+          </div>`;
+      }).join("");
+
       return `<div class="metric"><div class="metric-title"><span>${m.t}</span>${m.hint ? `<span class="metric-hint">${m.hint}</span>` : ""}</div>${bars}</div>`;
     }).join("");
   }
@@ -556,7 +665,7 @@
         ? `<td class="num">${x.cores ?? "-"}C / ${x.threads ?? "-"}T</td>
            <td class="num">${mainCell}</td>
            <td class="num">${fmt(x.single_score)}</td>
-           <td class="num">${x.tdp_up ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td>
+           <td class="num">${x.tdp_up != null ? `${x.tdp ?? "-"} / ${x.tdp_up}` : fmt(x.tdp)}</td>
            <td class="num">${fmt(x.power_perf_tdp)}</td>
            <td class="num">${fmt(x.power_perf_tdp_up)}</td>`
         : `<td class="num">${mainCell}</td>
@@ -583,6 +692,8 @@
   });
   ["q", "cat", "brand"].forEach(id => $(id).oninput = () => { S.limit = 100; render(); });
   $("sort").onchange = e => { [S.key, S.dir] = e.target.value.split(":"); render(); };
+  $("cmpOrder").onchange = e => { S.cmpOrder = e.target.value; render(); };
+  $("cmpColor").onchange = e => { S.cmpColor = e.target.value; render(); };
   $("thead").onclick = e => {
     const k = e.target.closest("th")?.dataset.k;
     if (!k) return;
@@ -610,7 +721,7 @@
   $("moreBtn").onclick = () => { S.limit += 200; render(); };
 
   // 直接讀取同目錄 JSON
-  Promise.all([fetch("./cpus.json").then(r => r.json()), fetch("./gpus.json").then(r => r.json())])
+  Promise.all([loadRankings("./cpus.json"), loadRankings("./gpus.json")])
     .then(([c, g]) => {
       S.cpu = rank(c, "multi_score");
       S.gpu = rank(g, "g3d_mark");
