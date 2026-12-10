@@ -187,6 +187,8 @@
       border-radius: 7px;
     }
 
+    .share-status { margin: 0 0 8px; color: var(--mut); font-size: 12px; }
+    .share-status:empty { display: none; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
     .chip {
       display: inline-flex;
@@ -360,9 +362,40 @@
       cursor: pointer;
     }
     .empty-msg { text-align: center; padding: 36px; color: var(--mut); }
+
+    .data-notice {
+      width: min(480px, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      padding: 24px;
+      border: 1px solid var(--bd);
+      border-radius: 16px;
+      background: var(--card);
+      color: var(--txt);
+      box-shadow: 0 16px 48px rgba(0, 0, 0, 0.24);
+    }
+    .data-notice::backdrop { background: rgba(15, 23, 42, 0.66); }
+    .data-notice h2 { margin: 0 0 12px; font-size: 19px; }
+    .data-notice p { margin: 0 0 12px; line-height: 1.7; }
+    .data-notice a { color: var(--pri); }
+    .data-notice-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    .data-notice form { display: flex; justify-content: flex-end; margin-top: 20px; }
   </style>
 </head>
 <body>
+
+<dialog class="data-notice" id="dataNotice" aria-labelledby="dataNoticeTitle" aria-describedby="dataNoticePurpose dataNoticeUse">
+  <h2 id="dataNoticeTitle">資料來源與使用說明</h2>
+  <p id="dataNoticePurpose">本站是個人維護的非商業硬體比較頁。CPU 與 GPU 跑分來自 PassMark Software 的公開榜單，僅供比較參考。</p>
+  <p id="dataNoticeUse">使用跑分資料時，請遵守 PassMark 的使用條款。未經授權，請勿轉載、散布或用於商業用途。</p>
+  <p class="data-notice-links">
+    <a href="https://www.cpubenchmark.net/" target="_blank" rel="noopener noreferrer">CPU Benchmark</a>
+    <a href="https://www.videocardbenchmark.net/" target="_blank" rel="noopener noreferrer">Video Card Benchmark</a>
+    <a href="https://www.passmark.com/services/market-analysis.php#use-restrictions" target="_blank" rel="noopener noreferrer">PassMark 資料使用條款</a>
+  </p>
+  <form method="dialog">
+    <button class="btn pri" autofocus>我知道了</button>
+  </form>
+</dialog>
 
 <header>
   <div class="hdr-left">
@@ -395,9 +428,11 @@
             <option value="metric">依指標分色</option>
           </select>
         </div>
+        <button class="btn pri" id="shareBtn">複製比較連結</button>
         <button class="btn danger" id="clearBtn">清空勾選</button>
       </div>
     </div>
+    <p id="shareStatus" class="share-status" role="status"></p>
     <div id="cmpChips" class="chips"></div>
     <div id="cmpGrid" class="cmp-grid"></div>
   </section>
@@ -442,6 +477,13 @@
   </div>
 </div>
 
+<script>
+  const dataNotice = document.getElementById("dataNotice");
+  dataNotice.showModal();
+  window.addEventListener("pageshow", event => {
+    if (event.persisted && !dataNotice.open) dataNotice.showModal();
+  });
+</script>
 <script src="./rank-data.js"></script>
 <script>
   const ITEM_COLORS = [
@@ -524,6 +566,47 @@
     S.limit = 100;
   }
 
+  function selectTab(mode, onlySelected = false) {
+    S.m = mode;
+    S.onlySel = onlySelected;
+    $("onlySelBtn").classList.toggle("pri", onlySelected);
+    document.querySelectorAll(".tabs button").forEach(tab => {
+      tab.classList.toggle("active", tab.dataset.m === mode);
+    });
+    initFilters();
+    render();
+  }
+
+  function restoreComparison() {
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get("compare");
+    if (mode !== "cpu" && mode !== "gpu") {
+      selectTab("cpu");
+      return;
+    }
+    const known = new Set(S[mode].map(row => row.name));
+    const selected = mode === "cpu" ? S.selCpu : S.selGpu;
+    params.getAll("model").forEach(name => {
+      if (known.has(name)) selected.add(name);
+    });
+    S.cmpOrder = params.get("order") || "main";
+    selectTab(mode, selected.size > 0);
+  }
+
+  function updateComparisonLink() {
+    const url = new URL(window.location.href);
+    const selected = S.m === "cpu" ? S.selCpu : S.selGpu;
+    ["compare", "model", "order"].forEach(key => url.searchParams.delete(key));
+    if (selected.size) {
+      url.searchParams.set("compare", S.m);
+      selected.forEach(name => url.searchParams.append("model", name));
+      if (S.cmpOrder !== "main") url.searchParams.set("order", S.cmpOrder);
+    }
+    if (url.href !== window.location.href) history.replaceState(history.state, "", url);
+    $("shareStatus").textContent = "";
+    return url.href;
+  }
+
   function renderCompare(list, sel) {
     const mapByName = new Map(list.map(x => [x.name, x]));
     // 保留勾選順序的項目清單
@@ -544,7 +627,7 @@
     picked.forEach((x, idx) => colorMap.set(x.name, ITEM_COLORS[idx % ITEM_COLORS.length]));
     const useItemColor = S.cmpColor === "item";
 
-    $("cmpTitle").textContent = `已勾選對比（${picked.length} 項）`;
+    $("cmpTitle").textContent = `${S.m === "cpu" ? "CPU" : "GPU"} 對比（${picked.length} 項）`;
     $("cmpChips").innerHTML = picked.map(x => {
       const c = colorMap.get(x.name);
       const style = useItemColor ? `style="border-color:${c}66;background:${c}18"` : "";
@@ -556,10 +639,12 @@
       ? [
           { k: "multi_score", t: "多核總分 (CPU Mark)", cls: "blue", fmt: x => fmt(x.multi_score) },
           { k: "single_score", t: "單核分數 (Thread Mark)", cls: "green", fmt: x => fmt(x.single_score) },
-          { k: "cores", t: "核心數 (Cores / Threads)", cls: "purple", fmt: x => x.cores == null ? "-" : (x.threads ? `${x.cores}C / ${x.threads}T` : `${x.cores}C`) },
+          { k: "cores", t: "實體核心數", cls: "purple", fmt: x => fmt(x.cores) },
+          { k: "threads", t: "執行緒數", cls: "purple", fmt: x => fmt(x.threads) },
           { k: "power_perf_tdp", t: "基礎能耗比 (多核 / TDP)", cls: "amber", fmt: x => fmt(x.power_perf_tdp) },
           { k: "power_perf_tdp_up", t: "滿載能耗比 (多核 / TDP Up)", cls: "amber", fmt: x => fmt(x.power_perf_tdp_up) },
-          { k: "tdp", t: "典型功耗 TDP", hint: "越低越省電", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp, " W") }
+          { k: "tdp", t: "典型功耗 TDP", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp, " W") },
+          { k: "tdp_up", t: "TDP Up", lowBest: true, cls: "rose", fmt: x => fmt(x.tdp_up, " W") }
         ]
       : [
           { k: "g3d_mark", t: "3D 跑分 (G3D Mark)", cls: "blue", fmt: x => fmt(x.g3d_mark) },
@@ -680,19 +765,22 @@
   function toggleItem(name) {
     const sel = S.m === "cpu" ? S.selCpu : S.selGpu;
     sel.has(name) ? sel.delete(name) : sel.add(name);
+    if (!sel.size) {
+      S.onlySel = false;
+      $("onlySelBtn").classList.remove("pri");
+    }
+    updateComparisonLink();
     render();
   }
 
   // 事件監聽
-  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => {
-    document.querySelectorAll(".tabs button").forEach(x => x.classList.remove("active"));
-    b.classList.add("active");
-    S.m = b.dataset.m; S.onlySel = false; $("onlySelBtn").classList.remove("pri");
-    initFilters(); render();
+  document.querySelectorAll(".tabs button").forEach(tab => tab.onclick = () => {
+    selectTab(tab.dataset.m);
+    updateComparisonLink();
   });
   ["q", "cat", "brand"].forEach(id => $(id).oninput = () => { S.limit = 100; render(); });
   $("sort").onchange = e => { [S.key, S.dir] = e.target.value.split(":"); render(); };
-  $("cmpOrder").onchange = e => { S.cmpOrder = e.target.value; render(); };
+  $("cmpOrder").onchange = e => { S.cmpOrder = e.target.value; updateComparisonLink(); render(); };
   $("cmpColor").onchange = e => { S.cmpColor = e.target.value; render(); };
   $("thead").onclick = e => {
     const k = e.target.closest("th")?.dataset.k;
@@ -715,7 +803,17 @@
   $("clearBtn").onclick = () => {
     (S.m === "cpu" ? S.selCpu : S.selGpu).clear();
     S.onlySel = false; $("onlySelBtn").classList.remove("pri");
+    updateComparisonLink();
     render();
+  };
+  $("shareBtn").onclick = async () => {
+    const url = updateComparisonLink();
+    try {
+      await navigator.clipboard.writeText(url);
+      $("shareStatus").textContent = "已複製比較連結";
+    } catch {
+      window.prompt("請複製比較連結", url);
+    }
   };
   $("onlySelBtn").onclick = e => { S.onlySel = !S.onlySel; e.target.classList.toggle("pri", S.onlySel); render(); };
   $("moreBtn").onclick = () => { S.limit += 200; render(); };
@@ -728,7 +826,7 @@
       S.maxCpu = Math.max(...c.map(x => x.multi_score || 0), 1);
       S.maxGpu = Math.max(...g.map(x => x.g3d_mark || 0), 1);
       $("status").textContent = `CPU ${c.length.toLocaleString()} 筆 ｜ GPU ${g.length.toLocaleString()} 筆`;
-      initFilters(); render();
+      restoreComparison();
     })
     .catch(() => $("status").textContent = "讀取失敗：請透過本機伺服器開啟（如 python -m http.server）");
 </script>
