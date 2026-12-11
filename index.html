@@ -221,22 +221,25 @@
 
     .cmp-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 14px;
     }
-    @media (max-width: 1080px) { .cmp-grid { grid-template-columns: repeat(2, 1fr); } }
-    @media (max-width: 680px) { .cmp-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 1080px) { .cmp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 760px) { .cmp-grid { grid-template-columns: minmax(0, 1fr); } }
 
     .metric {
       background: var(--sub);
       border: 1px solid var(--bd);
       border-radius: 10px;
       padding: 13px 14px;
+      min-width: 0;
     }
     .metric-title {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
+      gap: 4px 8px;
       margin: 0 0 10px;
       font-size: 12px;
       font-weight: 700;
